@@ -68,13 +68,16 @@ def _group_stats(errors: np.ndarray) -> dict:
 
 def compute_residual_stats(problem: Problem) -> ResidualStats:
     errs, vecs, pts, cams, boards, frames = [], [], [], [], [], []
+    per_image: dict[str, dict] = {}
     for res in problem.residuals:
         if not isinstance(res, ReprojectionResidual):
             continue
         values = [problem.blocks[k].value for k in res.block_keys]
         pred = res.predicted(values)
         d = pred - res.uv_obs
-        errs.append(np.linalg.norm(d, axis=1))
+        e = np.linalg.norm(d, axis=1)
+        per_image[res.tag] = _group_stats(e)
+        errs.append(e)
         vecs.append(d)
         pts.append(res.uv_obs)
         n = res.num_points
@@ -103,10 +106,7 @@ def compute_residual_stats(problem: Problem) -> ResidualStats:
         stats.per_camera[str(cid)] = _group_stats(stats.errors[stats.camera_ids == cid])
     for bid in np.unique(stats.board_ids):
         stats.per_board[str(bid)] = _group_stats(stats.errors[stats.board_ids == bid])
-    for res in problem.residuals:
-        if isinstance(res, ReprojectionResidual):
-            values = [problem.blocks[k].value for k in res.block_keys]
-            stats.per_image[res.tag] = _group_stats(res.reprojection_errors(values))
+    stats.per_image = per_image
     return stats
 
 
@@ -160,26 +160,43 @@ def qq_data(stats: ResidualStats, max_points: int = 2000) -> dict:
 
 
 def error_vs_radius(
-    stats: ResidualStats, principal_point: tuple[float, float], num_bins: int = 12
+    stats: ResidualStats,
+    principal_point: tuple[float, float] | dict[str, tuple[float, float]],
+    num_bins: int = 12,
+    camera_id: str | None = None,
 ) -> dict:
     """
     Reprojection error binned by distance from the principal point.
 
     Growth toward the edge means the distortion model cannot represent the
     lens. This is heteroscedasticity that a single RMS hides completely.
+
+    Args:
+        principal_point: one (cx, cy) for every corner, or camera id ->
+            (cx, cy) so each corner is measured from its OWN camera's centre.
+            One centre for a whole rig measures every other camera's corners
+            from the wrong point.
+        camera_id: only that camera's corners; None keeps every camera.
     """
-    if stats.points.size == 0:
+    sel = slice(None) if camera_id is None else stats.camera_ids == camera_id
+    pts, errs, cams = stats.points[sel], stats.errors[sel], stats.camera_ids[sel]
+    if pts.size == 0:
         return {"bin_centres": [], "rms_px": [], "counts": []}
-    cx, cy = principal_point
-    r = np.hypot(stats.points[:, 0] - cx, stats.points[:, 1] - cy)
+    if isinstance(principal_point, dict):
+        centre = np.empty_like(pts)
+        for cid in np.unique(cams):
+            centre[cams == cid] = principal_point[str(cid)]
+    else:
+        centre = np.asarray(principal_point, dtype=float)
+    r = np.hypot(pts[:, 0] - centre[..., 0], pts[:, 1] - centre[..., 1])
     edges = np.linspace(0.0, float(r.max()) + 1e-9, num_bins + 1)
     idx = np.clip(np.digitize(r, edges) - 1, 0, num_bins - 1)
     centres, rms, counts = [], [], []
     for b in range(num_bins):
-        sel = idx == b
+        in_bin = idx == b
         centres.append(float(0.5 * (edges[b] + edges[b + 1])))
-        counts.append(int(sel.sum()))
-        rms.append(float(np.sqrt(np.mean(stats.errors[sel] ** 2))) if sel.any() else float("nan"))
+        counts.append(int(in_bin.sum()))
+        rms.append(float(np.sqrt(np.mean(errs[in_bin] ** 2))) if in_bin.any() else float("nan"))
     return {"bin_centres": centres, "rms_px": rms, "counts": counts}
 
 

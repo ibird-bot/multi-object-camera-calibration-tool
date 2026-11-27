@@ -249,13 +249,17 @@ def draw_distribution(fig, report, system, cam: str) -> None:
 
 
 def draw_radius(fig, report, system, cam: str) -> None:
-    evr = report.error_vs_radius
+    # The selected camera's own curve; the pooled one only for a report built
+    # before per-camera curves existed.
+    per_camera = getattr(report, "error_vs_radius_per_camera", None) or {}
+    evr = per_camera.get(cam, report.error_vs_radius)
     if not evr.get("bin_centres"):
         message(fig, "no data")
         return
     ax = fig.add_subplot(111)
     ax.plot(evr["bin_centres"], evr["rms_px"], "o-", color=ACCENT, lw=1.8, ms=5)
-    ax.set_xlabel("radius from principal point (px)")
+    whose = f"{cam}'s" if cam in per_camera else "the"
+    ax.set_xlabel(f"radius from {whose} principal point (px)")
     ax.set_ylabel("RMS error (px)")
     set_title(
         ax,

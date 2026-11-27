@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from mlti_cal.problem.graph import Problem
+from mlti_cal.problem.reprojection import intr_key
 from mlti_cal.problem.types import CalibrationSystem
 from mlti_cal.report import coverage as coverage_mod
 from mlti_cal.report import residuals as residual_mod
@@ -58,7 +59,10 @@ class CalibrationReport:
     residuals: residual_mod.ResidualStats | None
     normality: dict = field(default_factory=dict)
     outliers: dict = field(default_factory=dict)
+    #: every camera pooled, each corner measured from its own camera's centre
     error_vs_radius: dict = field(default_factory=dict)
+    #: camera id -> the same curve for that camera alone
+    error_vs_radius_per_camera: dict = field(default_factory=dict)
     coverage: coverage_mod.CoverageReport | None = None
     uncertainty_maps: dict[str, UncertaintyMap] = field(default_factory=dict)
     crossval: dict | None = None
@@ -78,6 +82,7 @@ class CalibrationReport:
             "normality": self.normality,
             "outliers": self.outliers,
             "error_vs_radius": self.error_vs_radius,
+            "error_vs_radius_per_camera": self.error_vs_radius_per_camera,
             "coverage": self.coverage.to_dict() if self.coverage else None,
             "residual_grids": self.residual_grids,
             "correlations": self.correlations,
@@ -221,6 +226,29 @@ class CalibrationReport:
         return "\n".join(lines)
 
 
+def _radius_curves(
+    problem: Problem, system: CalibrationSystem, stats: residual_mod.ResidualStats
+) -> tuple[dict, dict]:
+    """
+    Error vs radius pooled over the rig, and per camera.
+
+    Each corner is measured from its OWN camera's principal point, read from
+    the solved problem rather than `system`, which lags until write_back.
+    Pooling a rig around one camera's centre was a bug: every other camera's
+    corners were measured from the wrong point.
+    """
+    centres = {}
+    for cid, cam in system.cameras.items():
+        block = problem.blocks.get(intr_key(cid))
+        params = block.value if block is not None else cam.params
+        centres[cid] = (float(params[2]), float(params[3]))
+    pooled = residual_mod.error_vs_radius(stats, centres)
+    per_camera = {
+        cid: residual_mod.error_vs_radius(stats, centres, camera_id=cid) for cid in system.cameras
+    }
+    return pooled, per_camera
+
+
 def build_report(
     problem: Problem,
     system: CalibrationSystem,
@@ -265,8 +293,7 @@ def build_report(
     outl = residual_mod.find_outliers(stats, k=cfg.outlier_k)
     cov_report = coverage_mod.compute_coverage_report(system)
 
-    ref_cam = next(iter(system.cameras.values()))
-    evr = residual_mod.error_vs_radius(stats, (ref_cam.params[2], ref_cam.params[3]))
+    evr, evr_per_camera = _radius_curves(problem, system, stats)
 
     maps: dict[str, UncertaintyMap] = {}
     if cov is not None:
@@ -356,6 +383,7 @@ def build_report(
         normality=norm,
         outliers=outl,
         error_vs_radius=evr,
+        error_vs_radius_per_camera=evr_per_camera,
         coverage=cov_report,
         uncertainty_maps=maps,
         crossval=cv_dict,

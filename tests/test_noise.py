@@ -201,6 +201,45 @@ def test_covariance_skips_the_cross_check_when_noise_is_unknown():
     assert unknown.std_errors == pytest.approx(known.std_errors)
 
 
+def test_the_whitening_sigma_changes_nothing_a_user_reads():
+    """
+    Observations whitened by the stated noise (a config's default 0.3) must
+    report what unwhitened ones do: the residual noise in pixels, no false
+    mismatch, the same standard errors on both paths, and a robust loss whose
+    scale is in pixels. It used to print a ~1 "px" residual, flag an x11
+    mismatch, shrink the "assumed" errors by 1/sigma and apply a 0.5 px Huber
+    threshold at 0.15 px. The synthetic data uses sigma 1, so nothing caught it.
+    """
+    from mlti_cal.io.synthetic import generate_dataset, seed_ground_truth_poses
+    from mlti_cal.problem.loss import make_loss
+    from mlti_cal.problem.reprojection import build_problem
+    from mlti_cal.report.covariance import compute_covariance
+
+    runs = {}
+    for sigma in (1.0, 0.3):
+        system, gt = generate_dataset(
+            num_frames=8, seed=0, pixel_noise_std=0.3, init_perturbation=False
+        )
+        seed_ground_truth_poses(system, gt)
+        for obs in system.observations:
+            obs.sigma = sigma
+        problem = build_problem(system, loss=make_loss("huber", 0.5))
+        problem.residuals_only()
+        runs[sigma] = (
+            compute_covariance(problem, pixel_noise_std=0.3),
+            compute_covariance(problem, pixel_noise_std=0.3, sigma_source="assumed"),
+            np.concatenate([res.last_weights for res in problem.residuals]),
+        )
+
+    (plain, plain_a, plain_w), (white, white_a, white_w) = runs[1.0], runs[0.3]
+    assert white_w == pytest.approx(plain_w)
+    assert white.sigma2_residual == pytest.approx(plain.sigma2_residual)
+    assert white.sigma2_residual**0.5 == pytest.approx(0.3, rel=0.25)
+    assert white.noise_disagreement_flagged is False
+    assert white.std_errors == pytest.approx(plain.std_errors, rel=1e-6)
+    assert white_a.std_errors == pytest.approx(plain_a.std_errors, rel=1e-6)
+
+
 def test_report_says_not_stated_rather_than_nan():
     from mlti_cal.io.synthetic import generate_dataset
     from mlti_cal.problem.initialize import initialize_system

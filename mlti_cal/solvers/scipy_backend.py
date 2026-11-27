@@ -165,7 +165,15 @@ class ScipyBackend(SolverBackend):
             # Exposed for completeness, but the core already applies a robust
             # loss per corner; stacking a second one here double-counts.
             kwargs["loss"] = loss_name
-            kwargs["f_scale"] = opts.get("f_scale", 1.0)
+            # f_scale is in pixels; scipy applies it to the WHITENED residual,
+            # so divide by the sigma the rows were whitened by.
+            shared = np.unique(problem.row_sigmas())
+            if shared.size > 1:
+                raise ValueError(
+                    "scipy_loss needs every observation to share one sigma; "
+                    f"found {shared.size} different values"
+                )
+            kwargs["f_scale"] = float(opts.get("f_scale", 1.0)) / float(shared[0])
 
         # `num_threads` caps the BLAS pool for the dense factorisation trf runs
         # every iteration. Left uncapped, OpenBLAS oversubscribes hybrid CPUs:

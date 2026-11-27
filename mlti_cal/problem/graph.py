@@ -224,6 +224,18 @@ class Problem:
     def residuals_only(self) -> np.ndarray:
         return self.evaluate(with_jacobian=False)[0]
 
+    def row_sigmas(self) -> np.ndarray:
+        """
+        The sigma each residual row was divided by, in `evaluate` row order.
+
+        Multiplying the residual vector by this undoes the whitening and gives
+        pixels back. A residual block without a `sigma` was not whitened (1.0).
+        """
+        return np.concatenate(
+            [np.full(res.dim, float(getattr(res, "sigma", 1.0))) for res in self.residuals]
+            or [np.empty(0)]
+        )
+
     # -- state -------------------------------------------------------------
     def scatter(self, delta_free: np.ndarray) -> dict[str, np.ndarray]:
         """Free-column vector -> per-block FULL tangent vectors (zeros for fixed)."""

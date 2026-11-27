@@ -6,7 +6,11 @@ Residual chain, with every frame named explicitly:
     X_rig = T_rig_board  * X_board
     X_cam = T_cam_rig    * X_rig
     uv    = project(theta_cam, X_cam)
-    r     = (uv - uv_observed) / sigma
+    r     = w * (uv - uv_observed) / sigma
+
+sigma is the stated pixel noise of the observation; w is the robust weight,
+computed from the error in pixels so a loss scale means pixels whatever sigma
+is.
 
 One residual block covers all corners of one (frame, camera, board) triple.
 Grouping this way keeps the number of Python-level callbacks proportional to
@@ -89,10 +93,12 @@ class ReprojectionResidual(ResidualBlock):
         self.last_behind_camera = int(np.count_nonzero(~self.model.valid_mask(X_cam)))
 
         uv, J_theta, J_X = self.model.d_project(theta, X_cam)
-        res2 = (uv - self.uv_obs) / self.sigma  # (K,2)
+        err = uv - self.uv_obs  # (K,2), pixels
+        res2 = err / self.sigma
 
-        # Robust weights, per corner, from the CURRENT residual.
-        w = self.loss.weights(np.einsum("ij,ij->i", res2, res2))  # (K,)
+        # Robust weights, per corner, from the CURRENT error in PIXELS: the
+        # loss scale is documented in pixels, so it must not shrink with sigma.
+        w = self.loss.weights(np.einsum("ij,ij->i", err, err))  # (K,)
         self.last_weights = w
         r = (res2 * w[:, None]).ravel()
 

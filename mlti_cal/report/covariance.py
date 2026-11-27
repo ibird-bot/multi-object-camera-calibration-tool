@@ -56,8 +56,12 @@ class CovarianceResult:
     covariance: np.ndarray
     std_errors: np.ndarray
     labels: list[str]
+    #: residual noise variance in px^2, from the (robust-weighted) residuals
     sigma2_residual: float
+    #: the stated pixel noise squared, px^2; nan when none was stated
     sigma2_assumed: float
+    #: unitless factor on the pseudo-inverse of the whitened J^T J. Equals the
+    #: pixel variance only when observations were not whitened (sigma 1).
     sigma2_used: float
     sigma_source: str
     noise_disagreement: float
@@ -125,6 +129,53 @@ class CovarianceResult:
         }
 
 
+def _noise_terms(
+    r: np.ndarray,
+    row_sigma: np.ndarray,
+    dof: int,
+    pixel_noise_std: float | None,
+    sigma_source: str,
+) -> tuple[float, float, float, float]:
+    """
+    (sigma2_residual px^2, sigma2_assumed px^2, sigma2_used unitless, ratio).
+
+    The residuals arrive whitened: each row divided by its observation's
+    sigma. Two different quantities come out of them, and mixing them up was a
+    bug (a sigma of 0.3 reported a ~1 "px" residual and an x11 mismatch):
+      * the variance of unit weight s0^2 = r.r / dof, unitless -- the factor
+        the pseudo-inverse of the WHITENED J^T J is scaled by;
+      * the residual noise in PIXELS -- what is printed and what is compared
+        with the pixel noise the user states.
+    Under a robust loss both come from the weighted residuals, so they
+    understate the noise of the down-weighted corners.
+    """
+    r_px = r * row_sigma
+    sigma2_residual = float(r_px @ r_px) / dof
+    # None means the user does not claim to know the noise. There is then
+    # nothing to cross-check against, so the comparison is nan rather than a
+    # comparison against an invented default -- and nan fails the `> factor`
+    # test, so no mismatch is reported for a claim nobody made.
+    if pixel_noise_std is None:
+        sigma2_assumed = ratio = float("nan")
+    else:
+        sigma2_assumed = float(pixel_noise_std) ** 2
+        ratio = max(sigma2_residual, sigma2_assumed) / max(
+            min(sigma2_residual, sigma2_assumed), 1e-300
+        )
+    if sigma_source == "residual":
+        return sigma2_residual, sigma2_assumed, float(r @ r) / dof, ratio
+    # The assumed pixel noise, relative to the sigma the rows were already
+    # whitened by. That needs one shared sigma.
+    shared = np.unique(row_sigma)
+    if shared.size > 1:
+        raise ValueError(
+            'sigma_source="assumed" needs every observation to share one sigma; '
+            f"found {shared.size} different values"
+        )
+    scale = float(shared[0]) ** 2 if shared.size else 1.0
+    return sigma2_residual, sigma2_assumed, sigma2_assumed / scale, ratio
+
+
 def compute_covariance(
     problem: Problem,
     pixel_noise_std: float | None = 0.3,
@@ -159,20 +210,9 @@ def compute_covariance(
             f"{dof} degrees of freedom no covariance is meaningful"
         )
 
-    sigma2_residual = float(r @ r) / dof
-    # None means the user does not claim to know the noise. There is then
-    # nothing to cross-check against, so the comparison is nan rather than a
-    # comparison against an invented default -- and nan fails the `> factor`
-    # test below, so no mismatch is reported for a claim nobody made.
-    if pixel_noise_std is None:
-        sigma2_assumed = float("nan")
-        ratio = float("nan")
-    else:
-        sigma2_assumed = float(pixel_noise_std) ** 2
-        ratio = max(sigma2_residual, sigma2_assumed) / max(
-            min(sigma2_residual, sigma2_assumed), 1e-300
-        )
-    sigma2_used = sigma2_residual if sigma_source == "residual" else sigma2_assumed
+    sigma2_residual, sigma2_assumed, sigma2_used, ratio = _noise_terms(
+        r, problem.row_sigmas(), dof, pixel_noise_std, sigma_source
+    )
 
     # SVD of J rather than eigendecomposition of J^T J: squaring the matrix
     # squares the condition number too, and this problem is already

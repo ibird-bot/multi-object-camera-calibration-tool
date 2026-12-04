@@ -5,6 +5,57 @@ versioning follows [SemVer](https://semver.org/) from 1.0.0 onward.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-04
+
+Fixes found by an external code review. Calibration results are unchanged for
+configs with `"pixel_noise_std": null` (re-run: mrcal, TUM VI and both shipped
+examples give identical numbers).
+
+### Fixed
+- **Noise units with a stated pixel noise** (`pixel_noise_std`, default 0.3).
+  The report printed a residual sigma of about 1 "px" and raised a false
+  `noise_model_mismatch` warning on clean data; `sigma_source="assumed"`
+  understated standard errors by 1/sigma. On synthetic data with 0.3 px noise:
+  printed sigma 0.99 before, 0.30 after. The default standard errors, the
+  correlations and the uncertainty map were already correct.
+- **Robust loss scales are now really in pixels.** With a stated pixel noise
+  the weights were computed on noise-scaled residuals, so a 2 px Huber acted
+  at 0.6 px. **Results of solves that combine a robust loss with a stated
+  noise change**, and now equal those of an unscaled solve (synthetic, 3%
+  outliers, Ceres, Huber 2 px: RMS 4.465 px before, 4.455 px after). The same
+  applies to scipy's `f_scale`. Standard errors of those solves change too
+  (same case, fx: 15.5 before, 26.2 after).
+- **Error vs radius** measured every camera's corners from the first camera's
+  principal point, and the figure ignored the selected camera. Each camera now
+  uses its own; `report.json` gains `error_vs_radius_per_camera`.
+- A config's `initialization` block was never used, and the GUI dropped it and
+  the config name on save. Opening a config with an unknown camera model is
+  now refused.
+- `--option` values arrived as text: `false` switched a Ceres flag on,
+  `f_scale` reached scipy as a string, and the shared options (`num_threads`,
+  tolerances) were ignored. Unknown keys now print a warning.
+- `mlti-cal --plugins DIR settings NAME` rejected plug-in detector names.
+- The GUI's "already running" guard was per tab: a report or detection could
+  start during a solve.
+- The lens plug-in derivative check could pass a wrong column; it now compares
+  column by column, also away from zero distortion.
+- Charuco boards with impossible sizes are refused.
+- Cross-validation folds ignored the solve's tolerances, threads, iteration
+  cap and backend options.
+- `compare_models` applied `pinhole_radtan` parameter indices to other lens
+  models; it now refuses without explicit `variants`.
+- The detections list did not preview images with upper-case extensions on
+  case-sensitive file systems, and drew only one board.
+
+### Known issues
+- **The scipy backend with a robust loss can stop far from the solution** when
+  started from the initialiser on data with outliers, and this release does not
+  fix it. Same synthetic case, 200 evaluations: RMS 26.3 px unscaled; with a
+  0.3 px stated noise 38 px before and 49 px after; Ceres reaches 4.45 px.
+  None of the scipy runs converged, even with 3000 evaluations (5.4 and
+  7.4 px). Started from the Ceres solution, scipy stays there. Check the
+  convergence flag, and use the `ceres` backend for robust solves.
+
 ## [1.1.0] - 2026-11-25
 
 ### Added

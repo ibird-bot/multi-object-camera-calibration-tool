@@ -54,7 +54,11 @@ examples give identical numbers).
   0.3 px stated noise 38 px before and 49 px after; Ceres reaches 4.45 px.
   None of the scipy runs converged, even with 3000 evaluations (5.4 and
   7.4 px). Started from the Ceres solution, scipy stays there. Check the
-  convergence flag, and use the `ceres` backend for robust solves.
+  convergence flag. For robust solves use the `ceres` backend (needs the
+  `ceres` extra), or on scipy use its own loss instead of `--loss`:
+  `--option scipy_loss=huber --option f_scale=2`. On the same case this
+  converges to 4.45 px, with and without a stated noise. scipy applies that
+  loss to each residual component, not to each corner.
 
 ## [1.1.0] - 2026-11-25
 

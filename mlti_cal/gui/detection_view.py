@@ -1122,32 +1122,6 @@ class DetectionView(QWidget):
         if not rows or self.session.source != "images":
             return
         obs = self.session.system.observations[min(rows)]
-        config = getattr(self, "_config_for_preview", None)
-        if config is None:
-            return
-        cam_cfg = next((c for c in config.cameras if c.id == obs.camera), None)
-        if cam_cfg is None:
-            return
-        from pathlib import Path
-
-        for suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
-            p = Path(cam_cfg.image_dir) / f"{obs.frame}{suffix}"
-            if p.exists():
-                img = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
-                if img is None:
-                    return
-                boards = self.session.system.boards
-                overlay = draw_detections(
-                    img,
-                    [
-                        Detection(
-                            board_id=obs.board,
-                            point_ids=obs.point_ids,
-                            image_points=obs.image_points,
-                            kind=boards[obs.board].kind if obs.board in boards else "charuco",
-                        )
-                    ],
-                    colours=self._board_colours(),
-                )
-                self.image_view.set_image(overlay)
-                return
+        # The same path as a thumbnail click: the file the scan actually found,
+        # whatever the case of its extension, with every board seen in it.
+        self._preview_key(f"{obs.camera}/{obs.frame}")

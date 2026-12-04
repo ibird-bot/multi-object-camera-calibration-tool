@@ -109,12 +109,19 @@ class UncertaintyMap:
         }
 
 
-def _block_columns(problem: Problem, key: str) -> tuple[np.ndarray, np.ndarray]:
-    """(global column indices, tangent component indices) for one block."""
+def _block_columns(
+    problem: Problem, key: str, offsets: dict[str, int] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    (global column indices, tangent component indices) for one block.
+
+    Pass `offsets` from `problem.column_layout()` when calling in a loop.
+    """
     blk = problem.blocks.get(key)
     if blk is None or blk.num_free == 0:
         return np.zeros(0, dtype=int), np.zeros(0, dtype=int)
-    offsets, _ = problem.column_layout()
+    if offsets is None:
+        offsets, _ = problem.column_layout()
     free_idx = blk.free_indices
     start = offsets[key]
     return np.arange(start, start + free_idx.size), free_idx
@@ -228,12 +235,13 @@ def projection_uncertainty(
     mean_motion = np.zeros((6, cov.covariance.shape[0]))
     num_poses = 0
     if reference == "boards":
+        offsets, _ = problem.column_layout()
         for frame, board in system.board_poses:
             key = pose_key(frame, board)
             if key not in problem.blocks:
                 continue
             num_poses += 1  # a pinned pose still counts: its copy of the point stays put
-            cols, sel = _block_columns(problem, key)
+            cols, sel = _block_columns(problem, key, offsets)
             if cols.size == 0:
                 continue
             pose = np.asarray(problem.blocks[key].value, dtype=float)
@@ -365,8 +373,9 @@ def parameter_error_vs_uncertainty(
     # covariance, so chi2/n should be ~1. THAT is the number to judge a
     # covariance by from a single realisation.
     err_vec = np.zeros(len(cov.labels))
+    column = {label: i for i, label in enumerate(cov.labels)}
     for r in rows:
-        err_vec[cov.labels.index(r["parameter"])] = r["error"]
+        err_vec[column[r["parameter"]]] = r["error"]
 
     # Computed as ||J e||^2 / sigma^2, NOT as e^T pinv(Sigma) e.
     #

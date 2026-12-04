@@ -485,10 +485,11 @@ def run_in_thread(parent, worker: QObject, on_done, on_fail, on_progress=None):
     if on_progress is not None:
         worker.progress.connect(on_progress)
 
-    live = getattr(parent, "_live_jobs", None)
+    owner = _job_owner(parent)
+    live = getattr(owner, "_live_jobs", None)
     if live is None:
         live = set()
-        parent._live_jobs = live
+        owner._live_jobs = live
     live.add((thread, worker))
     # Released only once the thread's event loop has actually stopped, not when
     # the worker signals -- between those two moments the QThread is still
@@ -507,17 +508,28 @@ def run_in_thread(parent, worker: QObject, on_done, on_fail, on_progress=None):
     return thread
 
 
+def _job_owner(parent):
+    """
+    Where a view's running jobs are recorded: on its `session` when it has one,
+    so every tab sharing that session sees them. The jobs mutate the session's
+    system and problem, so a per-tab record let a report or a detection start
+    in the middle of a solve.
+    """
+    session = getattr(parent, "session", None)
+    return parent if session is None else session
+
+
 def busy(parent) -> bool:
-    """True while any job started by `run_in_thread(parent, ...)` is running."""
-    return bool(getattr(parent, "_live_jobs", None))
+    """True while any job sharing `parent`'s session (or `parent`) is running."""
+    return bool(getattr(_job_owner(parent), "_live_jobs", None))
 
 
 def refuse_if_busy(parent, action: str) -> bool:
     """
-    True (and says so) when `parent` already has a job running.
+    True (and says so) when `parent`'s session already has a job running.
 
     Each button disables ITSELF while its own job runs, which stops a double
-    click but not a different button on the same tab. Two solves at once are not
+    click but not a different button, on this tab or another. Two solves at once are not
     merely slow: both workers mutate the same `Problem` object, so the second
     one's residuals are evaluated against parameters the first is midway through
     retracting, and the result is a converged-looking calibration fitted to
@@ -533,6 +545,6 @@ def refuse_if_busy(parent, action: str) -> bool:
     QMessageBox.information(
         parent,
         "Already running",
-        f"A job is still running on this tab. Wait for it to finish before starting {action}.",
+        f"A job is still running. Wait for it to finish before starting {action}.",
     )
     return True

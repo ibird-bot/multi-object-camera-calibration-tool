@@ -299,6 +299,45 @@ HONOURED_COMMON: dict[str, tuple[str, ...]] = {
 }
 
 
+#: Keys a backend reads from `SolveOptions.extra` that the catalog does not
+#: offer as controls, with the type each one needs.
+_UNLISTED_KINDS: dict[str, dict[str, str]] = {
+    "scipy": {"scipy_loss": "choice", "f_scale": "float"},
+    "ceres": {"dogleg_type": "choice"},
+}
+
+_TRUE = ("true", "1", "yes", "on")
+_FALSE = ("false", "0", "no", "off")
+
+
+def parse_option(backend: str, key: str, text: str) -> tuple[object, bool]:
+    """
+    (value, known) for an option typed as text, e.g. on the command line.
+
+    Backends read these values as they are, so "false" left as a string turned
+    a flag ON. The type comes from the catalog; a key it does not know is
+    passed through unchanged with known=False so the caller can say so.
+    Raises ValueError when the text cannot be read as the option's type.
+    """
+    kinds = {o.name: o.kind for o in options_for(backend)}
+    kinds.update(_UNLISTED_KINDS.get(backend, {}))
+    if key not in kinds:
+        return text, False
+    kind = kinds[key]
+    if kind == "bool":
+        if text.strip().lower() not in _TRUE + _FALSE:
+            raise ValueError(f"option {key}: expected true or false, got {text!r}")
+        return text.strip().lower() in _TRUE, True
+    if key == "x_scale":
+        return (text if text == "jac" else float(text)), True
+    if kind in ("int", "float"):
+        try:
+            return (int if kind == "int" else float)(text), True
+        except ValueError:
+            raise ValueError(f"option {key}: expected {kind}, got {text!r}") from None
+    return text, True
+
+
 def options_for(backend: str) -> list[Option]:
     """Every option this backend reads: its own, then the common ones it honours."""
     if backend not in CATALOG:

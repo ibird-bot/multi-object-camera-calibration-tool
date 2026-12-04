@@ -37,7 +37,7 @@ from mlti_cal.problem.settings import INIT_CATALOG, INIT_SUMMARY
 from mlti_cal.report.report import build_report
 from mlti_cal.report.settings import REPORT_CATALOG, REPORT_SUMMARY
 from mlti_cal.solvers import SolveOptions, backend_status, get_backend
-from mlti_cal.solvers.catalog import CATALOG, describe
+from mlti_cal.solvers.catalog import CATALOG, describe, parse_option
 
 
 def _truth_blocks(gt) -> dict:
@@ -51,30 +51,39 @@ def _truth_blocks(gt) -> dict:
     return out
 
 
-#: Everything the GUI can change, printable from the terminal. Same catalogs
-#: the panels are built from, so the two cannot drift apart.
-SETTINGS_TOPICS = {
-    # One topic per IMPLEMENTED detector, named after the detector rather than
-    # after "detection": these are ArUco/Charuco parameters and always were, and
-    # a checkerboard detector will bring its own topic rather than inherit
-    # options that mean nothing to it.
-    **{kind.id: (kind.summary, kind.catalog) for kind in implemented_kinds()},
-    "initialization": (INIT_SUMMARY, INIT_CATALOG),
-    "report": (REPORT_SUMMARY, REPORT_CATALOG),
-}
+def settings_topics() -> dict:
+    """
+    Everything the GUI can change, printable from the terminal. Same catalogs
+    the panels are built from, so the two cannot drift apart. A function
+    because `--plugins` registers detectors after this module is imported.
+    """
+    return {
+        # One topic per IMPLEMENTED detector, named after the detector rather
+        # than after "detection": these are ArUco/Charuco parameters and always
+        # were, and a checkerboard detector brings its own topic rather than
+        # inherit options that mean nothing to it.
+        **{kind.id: (kind.summary, kind.catalog) for kind in implemented_kinds()},
+        "initialization": (INIT_SUMMARY, INIT_CATALOG),
+        "report": (REPORT_SUMMARY, REPORT_CATALOG),
+    }
+
+
+#: The topics known at import, without any `--plugins` folder.
+SETTINGS_TOPICS = settings_topics()
 
 
 def cmd_settings(args) -> int:
-    topics = [args.topic] if args.topic else sorted(SETTINGS_TOPICS)
+    known = settings_topics()
+    topics = [args.topic] if args.topic else sorted(known)
     for name in topics:
-        if name not in SETTINGS_TOPICS:
+        if name not in known:
             print(
-                f"ERROR: unknown topic {name!r}; known: {sorted(SETTINGS_TOPICS)} "
+                f"ERROR: unknown topic {name!r}; known: {sorted(known)} "
                 f"(solver options live under `mlti-cal backends --describe`)",
                 file=sys.stderr,
             )
             return 2
-        summary, options = SETTINGS_TOPICS[name]
+        summary, options = known[name]
         print(render_options(name, summary, options))
     return 0
 
@@ -91,6 +100,25 @@ def cmd_backends(args) -> int:
     return 0
 
 
+def _solve_options(args) -> SolveOptions:
+    """`--option KEY VALUE` pairs, each converted to the type its backend reads."""
+    options = SolveOptions(max_iterations=args.max_iterations, verbose=args.verbose)
+    for key, text in args.option or []:
+        value, known = parse_option(args.backend, key, text)
+        if not known:
+            print(
+                f"WARNING: --option {key}: not a known {args.backend} option, passed as text",
+                file=sys.stderr,
+            )
+        # The options every backend shares are fields, not `extra`: left in
+        # `extra` they were silently ignored.
+        if key != "verbose" and key != "extra" and hasattr(options, key):
+            setattr(options, key, value)
+        else:
+            options.extra[key] = value
+    return options
+
+
 def _solve_and_report(system, args, truth=None) -> int:
     loss = make_loss(args.loss, args.loss_scale)
     problem = build_problem(system, loss=loss)
@@ -101,14 +129,12 @@ def _solve_and_report(system, args, truth=None) -> int:
         print(f"ERROR: backend {args.backend!r} cannot run here:\n  {why}", file=sys.stderr)
         return 2
 
-    result = get_backend(args.backend).solve(
-        problem,
-        SolveOptions(
-            max_iterations=args.max_iterations,
-            verbose=args.verbose,
-            extra=dict(args.option or []),
-        ),
-    )
+    try:
+        options = _solve_options(args)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    result = get_backend(args.backend).solve(problem, options)
     write_back(system, problem)
     print(result.summary())
 
@@ -267,12 +293,8 @@ def build_parser() -> argparse.ArgumentParser:
         )
 
     st = sub.add_parser("settings", help="every detection/bootstrap/report knob, with guidance")
-    st.add_argument(
-        "topic",
-        nargs="?",
-        choices=sorted(SETTINGS_TOPICS),
-        help="one topic; omit for all of them",
-    )
+    # No `choices=`: they would be fixed before --plugins is loaded.
+    st.add_argument("topic", nargs="?", help="one topic; omit for all of them")
     st.set_defaults(func=cmd_settings)
 
     b = sub.add_parser("backends", help="which solvers can run here")

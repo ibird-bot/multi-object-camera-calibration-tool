@@ -35,7 +35,7 @@ from mlti_cal.report.uncertainty import (
     parameter_error_vs_uncertainty,
     projection_uncertainty,
 )
-from mlti_cal.solvers.base import SolveResult
+from mlti_cal.solvers.base import SolveOptions, SolveResult
 
 
 class NumpyEncoder(json.JSONEncoder):
@@ -257,6 +257,7 @@ def build_report(
     uncertainty_ranges: dict[str, float] | None = None,
     default_range_m: float | None = None,
     do_crossval: bool = False,
+    solve_options: SolveOptions | None = None,
     crossval_folds: int | None = None,
     crossval: object | None = None,
     truth_values: dict | None = None,
@@ -319,7 +320,11 @@ def build_report(
         backend = solve_result.backend if solve_result is not None else "scipy"
         try:
             cv_obj = cross_validate(
-                system, backend_name=backend, k=crossval_folds, template=problem
+                system,
+                backend_name=backend,
+                k=crossval_folds,
+                template=problem,
+                solve_options=solve_options,
             )
         except ValueError:
             cv_obj = None

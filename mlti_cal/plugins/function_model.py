@@ -151,14 +151,36 @@ def _self_test(model: CameraModel, where: str, has_jacobian: bool) -> None:
         raise ContractError(f"{where}: project() gives non-finite pixels for points in front")
     if not has_jacobian:
         return
+    _check_jacobian(model, where, params, X)
+    # Again away from zero: at the defaults a distortion coefficient is 0, and
+    # every error in a term multiplied by it is invisible.
+    nudged = np.where(params == 0.0, 1e-2, params)
+    if np.any(nudged != params):
+        try:
+            usable = bool(np.isfinite(model.project(nudged, X)).all())
+        except Exception:
+            usable = False  # outside this lens's valid range: nothing to compare
+        if usable:
+            _check_jacobian(model, where, nudged, X)
+
+
+def _check_jacobian(model: CameraModel, where: str, params: np.ndarray, X: np.ndarray) -> None:
+    """
+    Each column against its own size. One scale for the whole matrix let a wrong
+    derivative pass whenever another column was much larger.
+    """
     _, J_p, J_X = model.d_project(params, X)
     _, N_p, N_X = numerical_jacobian(lambda p, x: model.project(p, x), params, X)
     for label, got, want in (("d_pixels/d_params", J_p, N_p), ("d_pixels/d_points", J_X, N_X)):
-        scale = max(1.0, float(np.abs(want).max()))
-        err = float(np.abs(got - want).max()) / scale
-        if err > _JACOBIAN_TOLERANCE:
+        columns = np.abs(want).max(axis=(0, 1))
+        # The floor absorbs finite-difference noise on a column that is ~0.
+        allowed = _JACOBIAN_TOLERANCE * columns + 1e-7 * max(1.0, float(columns.max()))
+        error = np.abs(got - want).max(axis=(0, 1))
+        bad = np.flatnonzero(~(error <= allowed))
+        if bad.size:
+            k = int(bad[0])
             raise ContractError(
                 f"{where}: jacobian() disagrees with the numerical derivative of project() "
-                f"({label}, relative error {err:.1e}). Fix it or delete it -- without one, "
-                f"a numerical Jacobian is used."
+                f"({label}, column {k}, error {error[k]:.1e} on values up to {columns[k]:.1e}). "
+                f"Fix it or delete it -- without one, a numerical Jacobian is used."
             )

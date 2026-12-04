@@ -58,6 +58,12 @@ class CharucoBoardSpec:
             raise KeyError(
                 f"unknown dictionary {self.dictionary!r}; known: {sorted(DICTIONARIES)[:8]}..."
             )
+        if self.squares_x < 2 or self.squares_y < 2:
+            raise ValueError(f"board {self.id}: squares_x and squares_y must be at least 2")
+        if not (self.square_length > 0 and self.marker_length > 0):
+            raise ValueError(f"board {self.id}: square_length and marker_length must be positive")
+        if self.marker_id_offset < 0:
+            raise ValueError(f"board {self.id}: marker_id_offset cannot be negative")
         if self.marker_length >= self.square_length:
             raise ValueError(
                 f"board {self.id}: marker_length ({self.marker_length}) must be "

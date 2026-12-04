@@ -22,7 +22,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -168,6 +168,7 @@ def cross_validate(
     seed: int = 0,
     on_fold: Callable[[FoldResult], None] | None = None,
     template: Problem | None = None,
+    solve_options: SolveOptions | None = None,
 ) -> CrossValResult:
     """
     k-fold cross-validation over frames.
@@ -182,6 +183,9 @@ def cross_validate(
     every fold. Without it each fold re-solves with a plain squared loss and
     every camera parameter free.
 
+    `solve_options` are the options of the solve being validated (tolerances,
+    threads, backend extras, iteration cap). It replaces `max_iterations`.
+
     The system is NOT modified. Each fold works on a deep copy, so the values
     on screen are still the ones the user solved for when this returns.
     """
@@ -194,6 +198,10 @@ def cross_validate(
     order = rng.permutation(len(frames))
     folds = np.array_split(order, k)
     loss = _loss_of(template)
+    if solve_options is None:
+        options = SolveOptions(max_iterations=max_iterations)
+    else:
+        options = replace(solve_options, on_iteration=None)
 
     out = CrossValResult()
     for i, test_idx in enumerate(folds):
@@ -203,7 +211,7 @@ def cross_validate(
         train_sys = _subset(system, train_frames)
         train_problem = build_problem(train_sys, loss=loss)
         _copy_freedom(train_problem, template)
-        get_backend(backend_name).solve(train_problem, SolveOptions(max_iterations=max_iterations))
+        get_backend(backend_name).solve(train_problem, options)
         write_back(train_sys, train_problem)
         train_rms = per_corner_rms(train_problem)
 
@@ -218,7 +226,7 @@ def cross_validate(
         for cid in test_sys.cameras:
             test_problem.blocks[intr_key(cid)].constant = True
             test_problem.blocks[extr_key(cid)].constant = True
-        get_backend(backend_name).solve(test_problem, SolveOptions(max_iterations=max_iterations))
+        get_backend(backend_name).solve(test_problem, options)
         test_rms = per_corner_rms(test_problem)
 
         fold = FoldResult(i, len(train_frames), len(test_frames), train_rms, test_rms)
@@ -245,7 +253,17 @@ def compare_models(
     zero, e.g. {"no_k3": [8], "no_tangential": [6, 7]}. The winner is the one
     with the lowest cross-validated test RMS -- which is frequently NOT the one
     with the most parameters.
+
+    The default variants name `pinhole_radtan` indices; other models need an
+    explicit `variants`.
     """
+    if not variants:
+        others = sorted({c.model_name for c in system.cameras.values()} - {"pinhole_radtan"})
+        if others:
+            raise ValueError(
+                f"the default variants are pinhole_radtan parameter indices; pass "
+                f"`variants` for {', '.join(others)}"
+            )
     variants = variants or {
         "full": [],
         "no_k3": [8],
@@ -266,6 +284,9 @@ def compare_models(
                 "num_free_intrinsics": int(
                     next(iter(sub.cameras.values())).params.size - len(fixed)
                 ),
+                "num_free_intrinsics_per_camera": {
+                    cid: int(cam.params.size - len(fixed)) for cid, cam in sub.cameras.items()
+                },
                 **cv.to_dict(),
             }
         except Exception as exc:  # pragma: no cover - variant may be infeasible

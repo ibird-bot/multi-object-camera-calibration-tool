@@ -389,8 +389,10 @@ class CrossValWorker(QObject):
         folds: int = 4,
         max_iterations: int = 200,
         template=None,
+        solve_options: SolveOptions | None = None,
     ):
         super().__init__()
+        self.solve_options = solve_options
         self.system = system
         self.backend = backend
         self.folds = folds
@@ -410,6 +412,7 @@ class CrossValWorker(QObject):
                 max_iterations=self.max_iterations,
                 on_fold=self.fold_done.emit,
                 template=self.template,
+                solve_options=self.solve_options,
             )
             self.finished.emit(result)
         except Exception as exc:  # surfaced in the UI, never swallowed

@@ -441,6 +441,7 @@ class OptimizationView(QWidget):
             folds=folds,
             max_iterations=self.iterations.value(),
             template=self.session.problem,
+            solve_options=self._solve_options(),
         )
         # Bound methods of this widget, never lambdas -- see run_in_thread.
         worker.fold_done.connect(self._on_fold_done)

@@ -145,6 +145,7 @@ def _solve_and_report(system, args, truth=None) -> int:
         pixel_noise_std=args.pixel_noise,
         default_range_m=args.range,
         do_crossval=args.crossval,
+        solve_options=options,
         truth_values=truth,
     )
     print()

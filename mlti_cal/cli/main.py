@@ -164,7 +164,7 @@ def cmd_calibrate(args) -> int:
         print(f"  {cid}: {s['detections']} detections over {s['images']} images")
     for line in plugin_stat_lines(stats):
         print(f"  {line}")
-    initialize_system(system)
+    initialize_system(system, settings=config.initialization)
     args.pixel_noise = config.pixel_noise_std
     return _solve_and_report(system, args)
 

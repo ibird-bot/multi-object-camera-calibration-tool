@@ -59,6 +59,13 @@ class Session:
     #: measurement reads them -- three owners, so none of them owns it.
     detector_settings: dict = field(default_factory=default_detector_settings)
 
+    #: Bootstrap settings and the config's name, carried from an opened config
+    #: to a saved one. Shared for the same reason: the Solve tab edits the
+    #: settings, the Setup tab reads and writes the file. Kept in a view, they
+    #: were reset to defaults by every open-then-save.
+    init_settings: dict = field(default_factory=lambda: InitSettings().to_dict())
+    config_name: str = "calibration"
+
     #: True when a detector setting changed after these observations were found.
     #: The corners in `system` were produced by the PREVIOUS settings, so any
     #: solve run now reports a result computed from data the displayed settings

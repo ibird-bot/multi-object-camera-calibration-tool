@@ -110,10 +110,6 @@ class OptimizationView(QWidget):
         #: the fallback table cannot double-print the second solve of a session.
         self._live: list = []
         self._last_live_paint = 0.0
-        #: Bootstrap settings as a plain dict, edited in their own window and
-        #: only replaced when the user applies. Held here rather than read off
-        #: widgets so a half-typed value is never briefly the live setting.
-        self._init_values: dict = InitSettings().to_dict()
         self._build()
         self._refresh_init_button()
 
@@ -528,6 +524,25 @@ class OptimizationView(QWidget):
         defaults = InitSettings().to_dict()
         changed = {k: v for k, v in self._init_values.items() if v != defaults[k]}
         return ", ".join(f"{k}={v}" for k, v in changed.items()) if changed else "all defaults"
+
+    @property
+    def _init_values(self) -> dict:
+        """
+        Bootstrap settings as a plain dict, edited in their own window and only
+        replaced when the user applies. Not read off widgets, so a half-typed
+        value is never briefly the live setting; held by the session, so an
+        opened config's settings reach the solve and survive a save.
+        """
+        return self.session.init_settings
+
+    @_init_values.setter
+    def _init_values(self, values: dict) -> None:
+        self.session.init_settings = values
+
+    def showEvent(self, event) -> None:  # noqa: N802 -- Qt's name
+        # A config opened on the Setup tab may have replaced the settings.
+        self._refresh_init_button()
+        super().showEvent(event)
 
     def _refresh_init_button(self) -> None:
         """Mark the button when the settings are no longer the defaults."""

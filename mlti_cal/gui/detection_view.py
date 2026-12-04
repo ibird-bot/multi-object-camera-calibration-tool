@@ -45,6 +45,7 @@ from mlti_cal.gui.widgets import ImageView, ThumbnailStrip
 from mlti_cal.io.config import CalibrationConfig, CameraConfig, board_kind, find_images
 from mlti_cal.models.camera import MODEL_LABELS, available_models
 from mlti_cal.options import Option
+from mlti_cal.problem.settings import InitSettings
 
 #: Taken from the config dataclass rather than restated, so a rig built in the
 #: GUI and one written as JSON by hand cannot disagree about the camera model.
@@ -713,10 +714,12 @@ class DetectionView(QWidget):
                 board[opt.name] = self._read_cell(r, opt)
             boards.append(board)
         return CalibrationConfig(
+            name=self.session.config_name,
             cameras=cams,
             boards=boards,
             pixel_noise_std=(self.noise_spin.value() if self.noise_check.isChecked() else None),
             detectors=dict(self.session.detector_settings),
+            initialization=InitSettings(**self.session.init_settings),
         )
 
     def _on_noise_toggled(self, known: bool) -> None:
@@ -972,6 +975,11 @@ class DetectionView(QWidget):
             return
         try:
             config = CalibrationConfig.load(path)
+            # Checked before the form is touched: an unknown model would leave
+            # its dropdown empty and be saved back out as "null".
+            unknown = sorted({c.model for c in config.cameras} - set(available_models()))
+            if unknown:
+                raise ValueError(f"unknown camera model(s): {', '.join(unknown)}")
         except Exception as exc:
             QMessageBox.critical(self, "Load failed", str(exc))
             return
@@ -989,6 +997,8 @@ class DetectionView(QWidget):
         # Settings first: filling the tables triggers change signals, and the
         # panel must already hold the loaded values when they fire.
         self.session.detector_settings = dict(config.detectors)
+        self.session.init_settings = config.initialization.to_dict()
+        self.session.config_name = config.name
         for cam in config.cameras:
             self._add_camera()
             r = self.camera_table.rowCount() - 1

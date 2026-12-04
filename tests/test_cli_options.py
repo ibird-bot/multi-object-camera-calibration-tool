@@ -32,8 +32,21 @@ def test_numbers_are_numbers_and_unknown_keys_pass_through():
 
 def test_shared_options_become_fields_not_ignored_extras(capsys):
     args = cli.build_parser().parse_args(
-        ["demo", "--option", "num_threads", "4", "--option", "function_tolerance", "1e-6",
-         "--option", "method", "lm", "--option", "typo", "1"]
+        [
+            "demo",
+            "--option",
+            "num_threads",
+            "4",
+            "--option",
+            "function_tolerance",
+            "1e-6",
+            "--option",
+            "method",
+            "lm",
+            "--option",
+            "typo",
+            "1",
+        ]
     )
     options = cli._solve_options(args)
     assert options.num_threads == 4
